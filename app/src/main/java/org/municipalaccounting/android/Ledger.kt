@@ -11,10 +11,14 @@ object Accounting {
         require(code.matches(Regex("\\d{7}"))) { "Select a three-digit function and four-digit object code" }
         return code[3].digitToInt().also { require(it in 1..4) { "Object code must start with 1, 2, 3 or 4" } }
     }
+    fun classification13(code: String): Int {
+        require(code.matches(Regex("\\d{13}"))) { "Budget code must contain exactly 13 digits" }
+        return code[3].digitToInt().also { require(it in 1..4) { "The fourth digit must be 1, 2, 3 or 4" } }
+    }
     fun amount(paise: Long): String = BigDecimal.valueOf(paise, 2).toPlainString()
 }
 
-class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.db", null, 2) {
+class Ledger(private val appContext: Context) : SQLiteOpenHelper(appContext, "municipalaccounting.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE heads(code TEXT PRIMARY KEY, name TEXT NOT NULL)")
         db.execSQL("CREATE TABLE vouchers(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, narration TEXT NOT NULL, debit TEXT NOT NULL REFERENCES heads(code), credit TEXT NOT NULL REFERENCES heads(code), amount INTEGER NOT NULL CHECK(amount>0))")
@@ -22,9 +26,9 @@ class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.
         createOperationalTables(db)
     }
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { if (oldVersion < 2) createOperationalTables(db) }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { if (oldVersion < 2) createOperationalTables(db); if (oldVersion < 3) try { db.execSQL("ALTER TABLE budgets ADD COLUMN budgetCode TEXT NOT NULL DEFAULT ''") } catch (_: Exception) { } }
     private fun createOperationalTables(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS budgets(id INTEGER PRIMARY KEY AUTOINCREMENT, functionCode TEXT NOT NULL, objectCode TEXT NOT NULL, category TEXT NOT NULL, financialYear TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), authority TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE IF NOT EXISTS budgets(id INTEGER PRIMARY KEY AUTOINCREMENT, budgetCode TEXT NOT NULL, functionCode TEXT NOT NULL, objectCode TEXT NOT NULL, category TEXT NOT NULL, financialYear TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), authority TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE IF NOT EXISTS grants(id INTEGER PRIMARY KEY AUTOINCREMENT, scheme TEXT NOT NULL, nature TEXT NOT NULL, authority TEXT NOT NULL, period TEXT NOT NULL, sanctioned INTEGER NOT NULL CHECK(sanctioned>=0), received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=sanctioned))")
         db.execSQL("CREATE TABLE IF NOT EXISTS banks(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, accountNumber TEXT NOT NULL, ifsc TEXT NOT NULL, ledgerCode TEXT NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS cheques(id INTEGER PRIMARY KEY AUTOINCREMENT, bankId INTEGER NOT NULL, seriesFrom TEXT NOT NULL, seriesTo TEXT NOT NULL, nextNumber INTEGER NOT NULL, FOREIGN KEY(bankId) REFERENCES banks(id))")
@@ -52,14 +56,15 @@ class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.
         val value=if(amount.isBlank()) 0L else Accounting.paise(amount)
         writableDatabase.execSQL("INSERT INTO entries(kind,date,title,detail,amount,scheme,status) VALUES(?,?,?,?,?,?,?)", arrayOf(kind,date,title.trim(),detail.trim(),value,scheme.trim(),status))
     }
-    fun addBudget(function:String, objectCode:String, category:String, year:String, amount:String, authority:String="") {
-        require(function.matches(Regex("\\d{3}"))) { "Function code must be 3 digits" }
-        require(objectCode.matches(Regex("[1-4]\\d{3}"))) { "Object code must be 4 digits beginning 1, 2, 3 or 4" }
+    fun addBudget(code:String, category:String, year:String, amount:String, authority:String="") {
+        Accounting.classification13(code)
+        val function=code.substring(0,3); val objectCode=code.substring(3,7)
         val value=if(amount.isBlank()) 0L else Accounting.paise(amount)
-        writableDatabase.execSQL("INSERT INTO budgets(functionCode,objectCode,category,financialYear,amount,authority) VALUES(?,?,?,?,?,?)",arrayOf(function,objectCode,category,year,value,authority.trim()))
-        audit("Budget added","$function$objectCode · $category · $year")
+        writableDatabase.execSQL("INSERT INTO budgets(budgetCode,functionCode,objectCode,category,financialYear,amount,authority) VALUES(?,?,?,?,?,?,?)",arrayOf(code,function,objectCode,category,year,value,authority.trim()))
+        audit("Budget added","$code · $category · $year")
     }
-    fun budgets(): List<String> = readableDatabase.rawQuery("SELECT functionCode,objectCode,category,financialYear,amount,authority FROM budgets ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)}-${c.getString(1)} · ${c.getString(2)} · ${c.getString(3)}\n₹${Accounting.amount(c.getLong(4))}${if(c.getString(5).isNotBlank()) " · ${c.getString(5)}" else ""}") } }
+    fun budgets(): List<String> = readableDatabase.rawQuery("SELECT budgetCode,category,financialYear,amount,authority FROM budgets ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)} · ${c.getString(1)} · ${c.getString(2)}\n₹${Accounting.amount(c.getLong(3))}${if(c.getString(4).isNotBlank()) " · ${c.getString(4)}" else ""}") } }
+    fun budgetHeads(): List<Pair<String,String>> = appContext.assets.open("budget_heads.tsv").bufferedReader().useLines { lines -> lines.mapNotNull { line -> val p=line.split('\t',limit=2); if(p.size==2) p[0] to p[1] else null }.toList() }
     fun addGrant(scheme:String,nature:String,authority:String,period:String,sanctioned:String,received:String) {
         require(scheme.isNotBlank() && nature.isNotBlank() && authority.isNotBlank()) { "Scheme, nature and sanctioning authority are required" }
         val s=Accounting.paise(sanctioned); val r=if(received.isBlank()) 0L else Accounting.paise(received); require(r<=s) { "Grant received cannot exceed sanctioned amount" }

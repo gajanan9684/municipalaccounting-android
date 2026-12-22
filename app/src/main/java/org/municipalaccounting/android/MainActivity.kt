@@ -59,10 +59,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Budget(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
-    var fn by remember{mutableStateOf("")};var obj by remember{mutableStateOf("")};var category by remember{mutableStateOf("Revenue receipt")};var year by remember{mutableStateOf("2026-27")};var amount by remember{mutableStateOf("")};var authority by remember{mutableStateOf("")}
-    Text("Budget allocation · separate 3-digit function and 4-digit object codes"); Field("Function code (3 digits)",fn){fn=it};Field("Object code (4 digits; starts 1, 2, 3 or 4)",obj){obj=it};Field("Budget part",category){category=it};Field("Financial year",year){year=it};Field("Sanctioned amount ₹",amount){amount=it};Field("Authority / resolution",authority){authority=it}
-    Button(onClick={runCatching{ledger.addBudget(fn,obj,category,year,amount,authority)}.onSuccess{refresh();fail("Budget allocation saved")}.onFailure{fail(it.message?:"Cannot save budget")}}){Text("Save budget allocation")}; ledger.budgets().forEach{HorizontalDivider();Text(it)}
+    var code by remember{mutableStateOf("")};var category by remember{mutableStateOf("Revenue receipt")};var year by remember{mutableStateOf("2026-27")};var amount by remember{mutableStateOf("")};var authority by remember{mutableStateOf("")}; val heads=remember{ledger.budgetHeads()}; val selected=heads.firstOrNull{it.first==code}
+    Text("Budget allocation · 13-digit budget master from Budget_Preparation_Budget_wiseBULD.xlsx"); Field("Budget code (13 digits)",code){code=it}; if(selected!=null) Text("${selected.first} · ${selected.second}\nClassification from digit 4: ${classificationLabel(selected.first)}",color=MaterialTheme.colorScheme.primary); else if(code.isNotBlank()) Text("Enter/select an exact code from the uploaded master",color=MaterialTheme.colorScheme.error)
+    heads.filter{code.isBlank() || it.first.startsWith(code) || it.second.contains(code,ignoreCase=true)}.take(8).forEach{h->TextButton(onClick={code=h.first},modifier=Modifier.fillMaxWidth()){Text("${h.first} · ${h.second}")}}
+    Field("Budget part",category){category=it};Field("Financial year",year){year=it};Field("Sanctioned amount ₹",amount){amount=it};Field("Authority / resolution",authority){authority=it}
+    Button(onClick={runCatching{ledger.addBudget(code,category,year,amount,authority)}.onSuccess{refresh();fail("Budget allocation saved")}.onFailure{fail(it.message?:"Cannot save budget")}}){Text("Save budget allocation")}; ledger.budgets().forEach{HorizontalDivider();Text(it)}
 }
+
+fun classificationLabel(code:String):String = when(code.getOrNull(3)) {'1'->"Income / revenue receipt";'2'->"Expense / revenue or capital expenditure";'3'->"Liability";'4'->"Asset";else->"Invalid"}
 
 @Composable fun Grants(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
     var scheme by remember{mutableStateOf("")};var nature by remember{mutableStateOf("Capital")};var authority by remember{mutableStateOf("")};var period by remember{mutableStateOf("")};var sanctioned by remember{mutableStateOf("")};var received by remember{mutableStateOf("")}
