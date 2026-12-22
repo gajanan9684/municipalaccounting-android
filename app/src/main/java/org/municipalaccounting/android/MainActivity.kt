@@ -30,6 +30,11 @@ class MainActivity : ComponentActivity() {
                 "Overview" -> Overview(ledger)
                 "Account heads" -> Heads(ledger,{revision++},{message=it})
                 "Journals" -> Journal(ledger,{revision++},{message=it})
+                "Budget" -> Budget(ledger,{revision++},{message=it})
+                "Grants" -> Grants(ledger,{revision++},{message=it})
+                "Form 64 payments" -> Payments(ledger,{revision++},{message=it})
+                "Bank & cash" -> Banks(ledger,{revision++},{message=it})
+                "Registers" -> Registers(ledger)
                 "Reports" -> Reports(ledger)
                 "Backup & restore" -> Backup(ledger,{message=it})
                 else -> GenericModule(page,ledger,{revision++},{message=it})
@@ -53,6 +58,32 @@ class MainActivity : ComponentActivity() {
     Button(onClick={runCatching{ledger.post(date,note,dr,cr,amt)}.onSuccess{refresh();fail("Balanced journal posted")}.onFailure{fail(it.message?:"Cannot post")}}){Text("Post balanced journal")}; ledger.journal().forEach{HorizontalDivider();Text(it)}
 }
 
+@Composable fun Budget(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
+    var fn by remember{mutableStateOf("")};var obj by remember{mutableStateOf("")};var category by remember{mutableStateOf("Revenue receipt")};var year by remember{mutableStateOf("2026-27")};var amount by remember{mutableStateOf("")};var authority by remember{mutableStateOf("")}
+    Text("Budget allocation · separate 3-digit function and 4-digit object codes"); Field("Function code (3 digits)",fn){fn=it};Field("Object code (4 digits; starts 1, 2, 3 or 4)",obj){obj=it};Field("Budget part",category){category=it};Field("Financial year",year){year=it};Field("Sanctioned amount ₹",amount){amount=it};Field("Authority / resolution",authority){authority=it}
+    Button(onClick={runCatching{ledger.addBudget(fn,obj,category,year,amount,authority)}.onSuccess{refresh();fail("Budget allocation saved")}.onFailure{fail(it.message?:"Cannot save budget")}}){Text("Save budget allocation")}; ledger.budgets().forEach{HorizontalDivider();Text(it)}
+}
+
+@Composable fun Grants(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
+    var scheme by remember{mutableStateOf("")};var nature by remember{mutableStateOf("Capital")};var authority by remember{mutableStateOf("")};var period by remember{mutableStateOf("")};var sanctioned by remember{mutableStateOf("")};var received by remember{mutableStateOf("")}
+    Text("Grant register · each scheme is tracked independently");Field("Grant / scheme name",scheme){scheme=it};Field("Nature of grant (Capital / Revenue)",nature){nature=it};Field("Sanctioning authority",authority){authority=it};Field("Grant period",period){period=it};Field("Sanctioned amount ₹",sanctioned){sanctioned=it};Field("Received amount ₹",received){received=it}
+    Button(onClick={runCatching{ledger.addGrant(scheme,nature,authority,period,sanctioned,received)}.onSuccess{refresh();fail("Grant saved")}.onFailure{fail(it.message?:"Cannot save grant")}}){Text("Save grant receipt")};ledger.grants().forEach{HorizontalDivider();Text(it)}
+}
+
+@Composable fun Payments(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
+    var date by remember{mutableStateOf(java.time.LocalDate.now().toString())};var scheme by remember{mutableStateOf("")};var voucher by remember{mutableStateOf("")};var account by remember{mutableStateOf("")};var amount by remember{mutableStateOf("")};var cheque by remember{mutableStateOf("")}
+    Text("Form No. 64 payment · scheme is mandatory so expenditure cannot hit another grant");Field("Payment date YYYY-MM-DD",date){date=it};Field("Scheme / grant name",scheme){scheme=it};Field("Voucher number",voucher){voucher=it};Field("Account head (7 digits)",account){account=it};Field("Gross amount ₹",amount){amount=it};Field("Cheque number (optional)",cheque){cheque=it}
+    Button(onClick={runCatching{ledger.addPayment(date,scheme,voucher,account,amount,cheque)}.onSuccess{refresh();fail("Form 64 payment saved")}.onFailure{fail(it.message?:"Cannot save payment")}}){Text("Post Form 64 payment")};ledger.payments().forEach{HorizontalDivider();Text(it)}
+}
+
+@Composable fun Banks(ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
+    var name by remember{mutableStateOf("")};var account by remember{mutableStateOf("")};var ifsc by remember{mutableStateOf("")};var ledgerCode by remember{mutableStateOf("")}
+    Text("Bank and cash master · bank ledger head is separate from the bank account number");Field("Bank name",name){name=it};Field("Account number",account){account=it};Field("IFSC",ifsc){ifsc=it};Field("Bank ledger head (7 digits)",ledgerCode){ledgerCode=it}
+    Button(onClick={runCatching{ledger.addBank(name,account,ifsc,ledgerCode)}.onSuccess{refresh();fail("Bank account saved")}.onFailure{fail(it.message?:"Cannot save bank")}}){Text("Save bank account")};ledger.banks().forEach{HorizontalDivider();Text(it)}
+}
+
+@Composable fun Registers(ledger:Ledger) { Text("Grant register");ledger.grants().forEach{HorizontalDivider();Text(it)};Text("\nForm 64 payment register");ledger.payments().forEach{HorizontalDivider();Text(it)};Text("\nEdit trail");ledger.auditTrail().take(30).forEach{HorizontalDivider();Text(it)} }
+
 @Composable fun GenericModule(page:String,ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
     val kind=page; var date by remember{mutableStateOf(java.time.LocalDate.now().toString())};var title by remember{mutableStateOf("")};var detail by remember{mutableStateOf("")};var amount by remember{mutableStateOf("")};var scheme by remember{mutableStateOf("")}
     Text(when(page){"Budget"->"Create or import budget allocations by function and object code.";"Grants"->"Record sanctioned and received grants; receipts cannot exceed sanction.";"Form 64 payments"->"Record scheme-linked payment vouchers and deductions.";"Bank & cash"->"Maintain bank accounts, cheque series and cash book.";"Funds & schemes"->"Set up council funds and grant schemes.";"Registers"->"View grant, voucher, journal and bank registers.";else->"Record and review $page."})
@@ -62,6 +93,6 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Reports(ledger:Ledger){Text("Ledger balances");ledger.balances().forEach{Text(it);HorizontalDivider()};Text("Registers use the same local journal and entry data, filtered by module and scheme.")}
-@Composable fun Backup(ledger:Ledger,show:(String)->Unit){Button(onClick={show("Backup JSON prepared (${ledger.exportJson().length} characters). Use Android share/export in the next release.")}){Text("Prepare offline backup")};Text("Restore validates data before replacing records. A signed release will add the file picker and Excel import/export.")}
+@Composable fun Backup(ledger:Ledger,show:(String)->Unit){Button(onClick={show("Backup JSON prepared (${ledger.exportJson().length} characters). Copy this JSON to a secure offline location.")}){Text("Prepare offline backup")};Text("All operational records remain on this device. The audit trail records additions; use Android system backup for the database file.")}
 @Composable fun Field(label:String,value:String,change:(String)->Unit){OutlinedTextField(value,change,label={Text(label)},modifier=Modifier.fillMaxWidth(),singleLine=true)}
 @Composable fun HeadPicker(label:String,heads:List<Pair<String,String>>,selected:String,select:(String)->Unit){var open by remember{mutableStateOf(false)};Box{OutlinedButton(onClick={open=true}){Text("$label: ${selected.ifBlank{"Select"}}")};DropdownMenu(open,{open=false}){heads.forEach{h->DropdownMenuItem(text={Text("${h.first} · ${h.second}")},onClick={select(h.first);open=false})}}}}

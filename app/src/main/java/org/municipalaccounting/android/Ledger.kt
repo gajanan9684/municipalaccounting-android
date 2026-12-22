@@ -14,14 +14,23 @@ object Accounting {
     fun amount(paise: Long): String = BigDecimal.valueOf(paise, 2).toPlainString()
 }
 
-class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.db", null, 1) {
+class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE heads(code TEXT PRIMARY KEY, name TEXT NOT NULL)")
         db.execSQL("CREATE TABLE vouchers(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, narration TEXT NOT NULL, debit TEXT NOT NULL REFERENCES heads(code), credit TEXT NOT NULL REFERENCES heads(code), amount INTEGER NOT NULL CHECK(amount>0))")
         db.execSQL("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL DEFAULT 0, scheme TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Draft')")
+        createOperationalTables(db)
     }
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { error("Migration required") }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) { if (oldVersion < 2) createOperationalTables(db) }
+    private fun createOperationalTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS budgets(id INTEGER PRIMARY KEY AUTOINCREMENT, functionCode TEXT NOT NULL, objectCode TEXT NOT NULL, category TEXT NOT NULL, financialYear TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), authority TEXT NOT NULL DEFAULT '')")
+        db.execSQL("CREATE TABLE IF NOT EXISTS grants(id INTEGER PRIMARY KEY AUTOINCREMENT, scheme TEXT NOT NULL, nature TEXT NOT NULL, authority TEXT NOT NULL, period TEXT NOT NULL, sanctioned INTEGER NOT NULL CHECK(sanctioned>=0), received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=sanctioned))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS banks(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, accountNumber TEXT NOT NULL, ifsc TEXT NOT NULL, ledgerCode TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS cheques(id INTEGER PRIMARY KEY AUTOINCREMENT, bankId INTEGER NOT NULL, seriesFrom TEXT NOT NULL, seriesTo TEXT NOT NULL, nextNumber INTEGER NOT NULL, FOREIGN KEY(bankId) REFERENCES banks(id))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, scheme TEXT NOT NULL, voucher TEXT NOT NULL, accountCode TEXT NOT NULL, amount INTEGER NOT NULL, bankId INTEGER, chequeNumber TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Draft')")
+        db.execSQL("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL)")
+    }
     fun addHead(function: String, obj: String, name: String) {
         val code = function + obj
         Accounting.classification(code)
@@ -43,6 +52,26 @@ class Ledger(context: Context) : SQLiteOpenHelper(context, "municipalaccounting.
         val value=if(amount.isBlank()) 0L else Accounting.paise(amount)
         writableDatabase.execSQL("INSERT INTO entries(kind,date,title,detail,amount,scheme,status) VALUES(?,?,?,?,?,?,?)", arrayOf(kind,date,title.trim(),detail.trim(),value,scheme.trim(),status))
     }
+    fun addBudget(function:String, objectCode:String, category:String, year:String, amount:String, authority:String="") {
+        require(function.matches(Regex("\\d{3}"))) { "Function code must be 3 digits" }
+        require(objectCode.matches(Regex("[1-4]\\d{3}"))) { "Object code must be 4 digits beginning 1, 2, 3 or 4" }
+        val value=if(amount.isBlank()) 0L else Accounting.paise(amount)
+        writableDatabase.execSQL("INSERT INTO budgets(functionCode,objectCode,category,financialYear,amount,authority) VALUES(?,?,?,?,?,?)",arrayOf(function,objectCode,category,year,value,authority.trim()))
+        audit("Budget added","$function$objectCode · $category · $year")
+    }
+    fun budgets(): List<String> = readableDatabase.rawQuery("SELECT functionCode,objectCode,category,financialYear,amount,authority FROM budgets ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)}-${c.getString(1)} · ${c.getString(2)} · ${c.getString(3)}\n₹${Accounting.amount(c.getLong(4))}${if(c.getString(5).isNotBlank()) " · ${c.getString(5)}" else ""}") } }
+    fun addGrant(scheme:String,nature:String,authority:String,period:String,sanctioned:String,received:String) {
+        require(scheme.isNotBlank() && nature.isNotBlank() && authority.isNotBlank()) { "Scheme, nature and sanctioning authority are required" }
+        val s=Accounting.paise(sanctioned); val r=if(received.isBlank()) 0L else Accounting.paise(received); require(r<=s) { "Grant received cannot exceed sanctioned amount" }
+        writableDatabase.execSQL("INSERT INTO grants(scheme,nature,authority,period,sanctioned,received) VALUES(?,?,?,?,?,?)",arrayOf(scheme.trim(),nature.trim(),authority.trim(),period.trim(),s,r)); audit("Grant added",scheme)
+    }
+    fun grants(): List<String> = readableDatabase.rawQuery("SELECT scheme,nature,authority,period,sanctioned,received FROM grants ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) { val s=c.getLong(4); val r=c.getLong(5); add("${c.getString(0)} · ${c.getString(1)}\nSanctioned ₹${Accounting.amount(s)} · Received ₹${Accounting.amount(r)} · Balance ₹${Accounting.amount(s-r)}\n${c.getString(2)} · ${c.getString(3)}") } } }
+    fun addBank(name:String,account:String,ifsc:String,ledgerCode:String) { require(name.isNotBlank()&&account.isNotBlank()&&ifsc.isNotBlank()&&ledgerCode.isNotBlank()) { "All bank fields are required" }; writableDatabase.execSQL("INSERT INTO banks(name,accountNumber,ifsc,ledgerCode) VALUES(?,?,?,?)",arrayOf(name.trim(),account.trim(),ifsc.trim(),ledgerCode.trim())); audit("Bank added",name) }
+    fun banks(): List<String> = readableDatabase.rawQuery("SELECT name,accountNumber,ifsc,ledgerCode FROM banks ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)} · ${c.getString(1)} · ${c.getString(2)}\nLedger head: ${c.getString(3)}") } }
+    fun addPayment(date:String,scheme:String,voucher:String,account:String,amount:String,cheque:String="") { java.time.LocalDate.parse(date); require(scheme.isNotBlank()&&voucher.isNotBlank()&&account.isNotBlank()) { "Scheme, voucher and account are required" }; val value=Accounting.paise(amount); writableDatabase.execSQL("INSERT INTO payments(date,scheme,voucher,accountCode,amount,chequeNumber,status) VALUES(?,?,?,?,?,?,?)",arrayOf(date,scheme.trim(),voucher.trim(),account.trim(),value,cheque.trim(),"Posted")); audit("Form 64 payment", "$voucher · $scheme") }
+    fun payments(): List<String> = readableDatabase.rawQuery("SELECT date,scheme,voucher,accountCode,amount,chequeNumber,status FROM payments ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)} · ${c.getString(2)} · ${c.getString(1)}\n${c.getString(3)} · ₹${Accounting.amount(c.getLong(4))}${if(c.getString(5).isNotBlank()) " · Cheque ${c.getString(5)}" else ""} · ${c.getString(6)}") } }
+    fun audit(action:String,detail:String) { writableDatabase.execSQL("INSERT INTO audit(at,action,detail) VALUES(?,?,?)",arrayOf(java.time.Instant.now().toString(),action,detail)) }
+    fun auditTrail(): List<String> = readableDatabase.rawQuery("SELECT at,action,detail FROM audit ORDER BY id DESC",null).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)} · ${c.getString(1)}\n${c.getString(2)}") } }
     fun entries(kind:String): List<String> = readableDatabase.rawQuery("SELECT date,title,detail,amount,scheme,status FROM entries WHERE kind=? ORDER BY id DESC", arrayOf(kind)).use { c -> buildList { while(c.moveToNext()) add("${c.getString(0)} · ${c.getString(1)}\n${c.getString(2)}\n${if(c.getLong(3)>0) "₹${Accounting.amount(c.getLong(3))}" else ""}${if(c.getString(4).isNotBlank()) " · ${c.getString(4)}" else ""} · ${c.getString(5)}") } }
     fun exportJson(): String = readableDatabase.rawQuery("SELECT kind,date,title,detail,amount,scheme,status FROM entries ORDER BY id",null).use { c -> buildString { append("[\n"); var first=true; while(c.moveToNext()) { if(!first) append(",\n"); first=false; append("{\"kind\":\"${c.getString(0)}\",\"date\":\"${c.getString(1)}\",\"title\":\"${c.getString(2).replace("\"","\\\"")}\",\"detail\":\"${c.getString(3).replace("\"","\\\"")}\",\"amount\":${c.getLong(4)},\"scheme\":\"${c.getString(5)}\",\"status\":\"${c.getString(6)}\"}") }; append("\n]") } }
 }
