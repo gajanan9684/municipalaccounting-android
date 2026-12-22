@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "org.municipalaccounting.android"
     compileSdk = 34
-    defaultConfig { applicationId = "org.municipalaccounting.android"; minSdk = 26; targetSdk = 34; versionCode = 3; versionName = "0.3.0-alpha" }
+    defaultConfig { applicationId = "org.municipalaccounting.android"; minSdk = 26; targetSdk = 34; versionCode = 4; versionName = "0.4.0-alpha" }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -11,7 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-private val modules = listOf("Overview","Account heads","Funds & schemes","Budget","Grants","Form 64 payments","Journals","Bank & cash","Registers","Reports","Backup & restore")
+private val modules = listOf("Overview","Account heads","Funds & schemes","Budget","Grants","Receipts & vouchers","Form 64 payments","Journals","Deposit slips","Cheque controls","Bank reconciliation","Bank & cash","Investments","Loans","Deposits","Advances","TDS acknowledgements","Registers","Reports","Settings","Backup & restore")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); val ledger=Ledger(this); setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App(ledger) } } } }
@@ -90,7 +90,7 @@ fun classificationLabel(code:String):String = when(code.getOrNull(3)) {'1'->"Inc
 
 @Composable fun GenericModule(page:String,ledger:Ledger,refresh:()->Unit,fail:(String)->Unit) {
     val kind=page; var date by remember{mutableStateOf(java.time.LocalDate.now().toString())};var title by remember{mutableStateOf("")};var detail by remember{mutableStateOf("")};var amount by remember{mutableStateOf("")};var scheme by remember{mutableStateOf("")}
-    Text(when(page){"Budget"->"Create or import budget allocations by function and object code.";"Grants"->"Record sanctioned and received grants; receipts cannot exceed sanction.";"Form 64 payments"->"Record scheme-linked payment vouchers and deductions.";"Bank & cash"->"Maintain bank accounts, cheque series and cash book.";"Funds & schemes"->"Set up council funds and grant schemes.";"Registers"->"View grant, voucher, journal and bank registers.";else->"Record and review $page."})
+    Text(when(page){"Funds & schemes"->"Set up council funds and grant schemes. Scheme names remain separate from grant names.";"Receipts & vouchers"->"Record receipts, direct payments, bill payments, contra, opening and journal voucher references.";"Deposit slips"->"Record cash, contra, petty-cash and cheque/DD deposit slips.";"Cheque controls"->"Record stop-payment and replacement-cheque instructions against a bank.";"Bank reconciliation"->"Record reconciliation reference, statement date and cleared/un-cleared status.";"Investments"->"Maintain fixed deposits, government bonds, treasury bills, mutual funds and term deposits.";"Loans"->"Maintain state, central, HUDCO, bank and externally aided loans.";"Deposits"->"Maintain security, EMD, retention, water connection and shop deposits.";"Advances"->"Maintain employee, contractor and other advances with adjustment/recovery status.";"TDS acknowledgements"->"Record financial year, quarter, BSR code, challan serial and deposited amount.";"Settings"->"Maintain financial year, backdated-entry controls, bill-payment days and council metadata.";else->"Record and review $page."})
     Field("Date YYYY-MM-DD",date){date=it};Field("Reference / name",title){title=it};Field("Details / authority / voucher",detail){detail=it};Field("Amount ₹ (optional)",amount){amount=it};Field("Scheme (required for grant and Form 64)",scheme){scheme=it}
     Button(onClick={runCatching{ledger.addEntry(kind,date,title,detail,amount,scheme)}.onSuccess{refresh();fail("$page entry saved")}.onFailure{fail(it.message?:"Cannot save")}}){Text("Save $page entry")}
     ledger.entries(kind).forEach{HorizontalDivider();Text(it)}
